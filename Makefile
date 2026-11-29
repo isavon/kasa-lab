@@ -1,0 +1,66 @@
+# ==============================================================================
+# Configuration
+# ==============================================================================
+SHELL          := /bin/bash
+.SHELLFLAGS    := -eu -o pipefail -c
+.DEFAULT_GOAL  := help
+ARGS ?=
+
+DOCKER_COMPOSE := docker compose
+PHP_SERVICE    := php
+DOCKER_EXEC    := $(DOCKER_COMPOSE) exec -T $(PHP_SERVICE)
+
+PHP            := $(DOCKER_EXEC) $(PHP_SERVICE)
+CONSOLE        := $(PHP) bin/console
+
+# Colors for terminal output
+GREEN  := \033[0;32m
+YELLOW := \033[0;33m
+CYAN   := \033[0;36m
+RESET  := \033[0m
+
+# ==============================================================================
+# Help
+# ==============================================================================
+.PHONY: help
+help:
+	@echo -e "$(CYAN)Available targets:$(RESET)"
+	@awk 'BEGIN {FS = ":.*##"; printf "\n"} /^[a-zA-Z0-9_-]+:.*##/ { printf "  $(GREEN)%-22s$(RESET) %s\n", $$1, $$2 } /^##@/ { printf "\n$(YELLOW)%s$(RESET)\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+
+##@ Infrastructure & Lifecycle
+.PHONY: up down restart logs sh
+
+up: ## Start all containers in detached mode
+	$(DOCKER_COMPOSE) up -d --wait
+
+down: ## Stop all containers
+	$(DOCKER_COMPOSE) down
+
+restart: down up ## Restart all containers
+
+logs: ## Tail logs from PHP container
+	$(DOCKER_COMPOSE) logs -f $(PHP_SERVICE)
+
+sh: ## Open interactive shell inside PHP container
+	$(DOCKER_COMPOSE) exec $(PHP_SERVICE) bash
+
+##@ Cache
+.PHONY: cc
+
+cc: ## Clear and warmup Symfony cache
+	$(CONSOLE) cache:clear
+
+##@ Static Analysis
+.PHONY: cs-check cs-fix
+
+cs-check: ## Check code style without modifying files
+	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix --dry-run --diff
+
+cs-fix: ## Automatically fix code style violations
+	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix
+
+##@ Testing
+.PHONY: test
+
+test: ## Run all PHPUnit test suites
+	$(DOCKER_EXEC) vendor/bin/phpunit $(ARGS)
