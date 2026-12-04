@@ -12,6 +12,7 @@ DOCKER_EXEC    := $(DOCKER_COMPOSE) exec -T $(PHP_SERVICE)
 
 PHP            := $(DOCKER_EXEC) $(PHP_SERVICE)
 CONSOLE        := $(PHP) bin/console
+CONSOLE_TEST   := $(DOCKER_EXEC) env APP_ENV=test $(PHP_SERVICE) bin/console
 
 # Colors for terminal output
 GREEN  := \033[0;32m
@@ -50,6 +51,29 @@ sh: ## Open interactive shell inside PHP container
 cc: ## Clear and warmup Symfony cache
 	$(CONSOLE) cache:clear
 
+##@ Database & Doctrine
+.PHONY: db-prepare db-status db-migrate db-diff db-reset db-validate
+
+db-prepare: ## Create database and run migrations
+	$(CONSOLE) doctrine:database:create --if-not-exists
+	$(CONSOLE) doctrine:migrations:migrate --no-interaction --allow-no-migration
+
+db-status: ## Status Doctrine migrations
+	$(CONSOLE) doctrine:migrations:status --no-interaction
+
+db-migrate: ## Execute pending Doctrine migrations
+	$(CONSOLE) doctrine:migrations:migrate --no-interaction
+
+db-diff: ## Generate a new migration by comparing entities with database
+	$(CONSOLE) doctrine:migrations:diff --no-interaction
+
+db-reset: ## Drop, recreate, and migrate database from scratch
+	$(CONSOLE) doctrine:database:drop --force --if-exists
+	$(MAKE) db-prepare
+
+db-validate: ## Validate Doctrine mapping and database schema sync
+	$(CONSOLE) doctrine:schema:validate
+
 ##@ Static Analysis
 .PHONY: cs-check cs-fix
 
@@ -60,7 +84,12 @@ cs-fix: ## Automatically fix code style violations
 	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix
 
 ##@ Testing
-.PHONY: test
+.PHONY: test-db-prepare test
+
+test-db-prepare: ## Recreate clean test database and apply migrations
+	$(CONSOLE_TEST) doctrine:database:drop --force --if-exists
+	$(CONSOLE_TEST) doctrine:database:create
+	$(CONSOLE_TEST) doctrine:migrations:migrate --no-interaction --allow-no-migration
 
 test: ## Run all PHPUnit test suites
 	$(DOCKER_EXEC) vendor/bin/phpunit $(ARGS)
