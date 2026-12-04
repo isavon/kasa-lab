@@ -36,16 +36,22 @@ class PaymentControllerTest extends WebTestCase
         $this->paymentRepository = $this->entityManager->getRepository(Payment::class);
     }
 
-    private function postJson(array|string $body): Response
+    private function postJson(array|string $body, ?string $idempotencyKey = null, bool $withoutKey = false): Response
     {
         if (is_array($body)) {
             $body = json_encode($body, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
         }
 
+        $server = ['CONTENT_TYPE' => 'application/json'];
+
+        if (!$withoutKey) {
+            $server['HTTP_IDEMPOTENCY_KEY'] = $idempotencyKey ?? (string) Uuid::v7();
+        }
+
         $this->client->request(
             method: 'POST',
             uri: '/payments',
-            server: ['CONTENT_TYPE' => 'application/json'],
+            server: $server,
             content: $body,
         );
 
