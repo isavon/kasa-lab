@@ -64,6 +64,19 @@ class PaymentControllerTest extends WebTestCase
         $this->assertCount($expectedCount, $this->paymentRepository->findAll());
     }
 
+    private function assertIdempotencyKeyError(Response $response): void
+    {
+        $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $content = $response->getContent();
+        $this->assertJson($content);
+
+        $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('Idempotency-Key', $data['detail']);
+        $this->assertPaymentsCount(0);
+    }
+
     public static function amounts(): array
     {
         $data = [];
@@ -375,5 +388,76 @@ class PaymentControllerTest extends WebTestCase
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame((string) $payment->getId(), $data['id']);
+    }
+
+    public function testMissingIdempotencyKeyHeader(): void
+    {
+        $response = $this->postJson([
+            'amount' => 1250,
+            'currency' => Currency::UAH->value,
+        ], null, true);
+
+        $this->assertIdempotencyKeyError($response);
+    }
+
+    public static function invalidIdempotencyKeyProvider(): array
+    {
+        return [
+            'empty string' => [''],
+            '256 symbols' => [str_repeat('a', 256)],
+            'with gap' => ['ab cd'],
+            'gap on start' => [' abc'],
+            'gap on finish' => ['abc '],
+            'cyrillic' => ['ключ'],
+        ];
+    }
+
+    #[DataProvider('invalidIdempotencyKeyProvider')]
+    public function testInvalidIdempotencyKey(string $key): void
+    {
+        $response = $this->postJson([
+            'amount' => 1250,
+            'currency' => Currency::UAH->value,
+        ], $key);
+
+        $this->assertIdempotencyKeyError($response);
+    }
+
+    public function testInvalidIdempotencyKeyAndPayload(): void
+    {
+        $response = $this->postJson([
+            'amount' => 0,
+            'currency' => Currency::UAH->value,
+        ], 'ab cd');
+
+        $this->assertIdempotencyKeyError($response);
+    }
+
+    public function testMissingIdempotencyKeyAndWrongJson(): void
+    {
+        $response = $this->postJson('{"amount": 1250,', null, true);
+
+        $this->assertIdempotencyKeyError($response);
+    }
+
+    public static function validIdempotencyKeyProvider(): array
+    {
+        return [
+            'one symbol' => ['a'],
+            'max value' => [str_repeat('a', 255)],
+        ];
+    }
+
+    #[DataProvider('validIdempotencyKeyProvider')]
+    public function testValidIdempotencyKey(string $key): void
+    {
+        $this->postJson([
+            'amount' => 1250,
+            'currency' => Currency::UAH->value,
+        ], $key);
+
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+        $this->assertPaymentsCount(1);
     }
 }

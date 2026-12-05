@@ -8,6 +8,7 @@ use App\Dto\PaymentDto;
 use App\Entity\Payment;
 use App\Exception\PaymentNotFoundException;
 use App\Service\PaymentService;
+use App\ValueObject\IdempotencyKeyValue;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -31,6 +32,7 @@ class PaymentController extends AbstractController
 
     #[Route('/payments', methods: ['POST'], format: 'json')]
     public function create(
+        IdempotencyKeyValue $idempotencyKey,
         #[MapRequestPayload(acceptFormat: 'json')] PaymentDto $paymentDto,
         PaymentService $service,
     ): JsonResponse {
