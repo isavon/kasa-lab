@@ -25,6 +25,12 @@ class PaymentService
         $payment = new Payment($amount, $currency);
 
         $hash = $this->requestFingerprint->hash($amount, $currency);
+
+        $existingKey = $this->entityManager->getRepository(IdempotencyKey::class)->findOneBy(['idempotencyKey' => $idempotencyKeyValue->getValue()]);
+        if (null !== $existingKey && $existingKey->getRequestHash() === $hash) {
+            return $existingKey->getPayment();
+        }
+
         $idempotencyKey = new IdempotencyKey($idempotencyKeyValue, $hash, $payment);
 
         $this->entityManager->persist($payment);

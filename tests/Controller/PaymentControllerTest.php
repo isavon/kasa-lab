@@ -559,4 +559,68 @@ class PaymentControllerTest extends WebTestCase
         $this->assertPaymentsCount(1);
         $this->assertIdempotencyKeysCount(1);
     }
+
+    #[DataProvider('amounts')]
+    public function testRetryReturnsOriginalPayment(int $amount, Currency $currency): void
+    {
+        $key = 'abc';
+
+        $responseFirst = $this->postJson(['amount' => $amount, 'currency' => $currency->value], $key);
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $responseSecond = $this->postJson(['amount' => $amount, 'currency' => $currency->value], $key);
+        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertSame($dataFirst, $dataSecond);
+        $this->assertSame($responseFirst->headers->get('Location'), $responseSecond->headers->get('Location'));
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testRetryIgnoresFieldOrder(): void
+    {
+        $key = 'abc';
+
+        $responseFirst = $this->postJson('{"amount":1250,"currency":"UAH"}', $key);
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $responseSecond = $this->postJson('{"currency":"UAH","amount":1250}', $key);
+        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertSame($dataFirst['id'], $dataSecond['id']);
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testRetryIgnoresExtraFields(): void
+    {
+        $amount = 1250;
+        $currency = Currency::UAH->value;
+        $key = 'abc';
+
+        $responseFirst = $this->postJson(['amount' => $amount, 'currency' => $currency, 'foo' => 1], $key);
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $responseSecond = $this->postJson(['amount' => $amount, 'currency' => $currency, 'foo' => 2], $key);
+        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertSame($dataFirst['id'], $dataSecond['id']);
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
 }

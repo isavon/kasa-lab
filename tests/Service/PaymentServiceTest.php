@@ -262,4 +262,68 @@ class PaymentServiceTest extends KernelTestCase
         $this->assertCount(1, $this->repository->findAll());
         $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
     }
+
+    public function testRetryReturnsOriginalPayment(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $paymentSecond = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $this->assertPaymentMatches($paymentFirst, $paymentSecond);
+        $this->assertCount(1, $this->repository->findAll());
+        $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
+
+    public function testRetryResolvesPaymentByKey(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $this->paymentService->create($this->getIdempotencyKeyValue('K2'), 3600, Currency::USD);
+        $this->entityManager->clear();
+
+        $paymentSecond = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $this->assertPaymentMatches($paymentFirst, $paymentSecond);
+        $this->assertCount(2, $this->repository->findAll());
+        $this->assertCount(2, $this->idempotencyKeyRepository->findAll());
+    }
+
+    public function testRetryDoesNotMutateKeyRecord(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $idempotencyKeyFirstDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentFirst]);
+        $this->entityManager->clear();
+
+        $paymentSecond = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $idempotencyKeySecondDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentSecond]);
+        $this->entityManager->clear();
+
+        $this->assertSame((string) $idempotencyKeyFirstDb->getId(), (string) $idempotencyKeySecondDb->getId());
+        $this->assertSame($idempotencyKeyFirstDb->getRequestHash(), $idempotencyKeySecondDb->getRequestHash());
+        $this->assertSame($idempotencyKeyFirstDb->getCreatedAt()->format(\DateTimeInterface::ATOM), $idempotencyKeySecondDb->getCreatedAt()->format(\DateTimeInterface::ATOM));
+        $this->assertSame((string) $idempotencyKeyFirstDb->getPayment()->getId(), (string) $idempotencyKeySecondDb->getPayment()->getId());
+
+        $this->assertCount(1, $this->repository->findAll());
+        $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
 }
