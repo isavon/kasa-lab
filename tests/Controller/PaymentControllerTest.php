@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller;
 
+use App\Entity\IdempotencyKey;
 use App\Entity\Payment;
 use App\Enum\Currency;
 use App\Enum\PaymentStatus;
 use App\Service\PaymentService;
+use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,6 +28,8 @@ class PaymentControllerTest extends WebTestCase
 
     private EntityRepository $paymentRepository;
 
+    private EntityRepository $idempotencyKeyRepository;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -34,6 +38,7 @@ class PaymentControllerTest extends WebTestCase
         $this->entityManager = static::getContainer()->get(EntityManagerInterface::class);
         $this->paymentService = static::getContainer()->get(PaymentService::class);
         $this->paymentRepository = $this->entityManager->getRepository(Payment::class);
+        $this->idempotencyKeyRepository = $this->entityManager->getRepository(IdempotencyKey::class);
     }
 
     private function postJson(array|string $body, ?string $idempotencyKey = null, bool $withoutKey = false): Response
@@ -64,6 +69,12 @@ class PaymentControllerTest extends WebTestCase
         $this->assertCount($expectedCount, $this->paymentRepository->findAll());
     }
 
+    private function assertIdempotencyKeysCount(int $expectedCount): void
+    {
+        $this->entityManager->clear();
+        $this->assertCount($expectedCount, $this->idempotencyKeyRepository->findAll());
+    }
+
     private function assertIdempotencyKeyError(Response $response): void
     {
         $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
@@ -75,6 +86,11 @@ class PaymentControllerTest extends WebTestCase
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('Idempotency-Key', $data['detail']);
         $this->assertPaymentsCount(0);
+    }
+
+    private function getIdempotencyKeyValue(): IdempotencyKeyValue
+    {
+        return new IdempotencyKeyValue(Uuid::v7()->toString());
     }
 
     public static function amounts(): array
@@ -217,6 +233,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertStringContainsString($expectedFieldName, $data['detail']);
 
         $this->assertPaymentsCount(0);
+        $this->assertIdempotencyKeysCount(0);
     }
 
     public static function badRequestProvider(): array
@@ -242,6 +259,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertArrayHasKey('detail', $data);
 
         $this->assertPaymentsCount(0);
+        $this->assertIdempotencyKeysCount(0);
     }
 
     public function testExtraField(): void
@@ -269,6 +287,7 @@ class PaymentControllerTest extends WebTestCase
         $this->postJson(['amount' => 12.5, 'currency' => 'UAH']);
 
         $this->assertPaymentsCount(0);
+        $this->assertIdempotencyKeysCount(0);
     }
 
     private function getPayment(string $id): Response
@@ -284,7 +303,7 @@ class PaymentControllerTest extends WebTestCase
     #[DataProvider('amounts')]
     public function testGetPaymentSuccessfully(int $amount, Currency $currency): void
     {
-        $payment = $this->paymentService->create($amount, $currency);
+        $payment = $this->paymentService->create($this->getIdempotencyKeyValue(), $amount, $currency);
         $this->assertInstanceOf(Payment::class, $payment);
 
         $this->entityManager->clear();
@@ -374,7 +393,7 @@ class PaymentControllerTest extends WebTestCase
 
     public function testGetPaymentWithUpperId(): void
     {
-        $payment = $this->paymentService->create(1250, Currency::USD);
+        $payment = $this->paymentService->create($this->getIdempotencyKeyValue(), 1250, Currency::USD);
         $this->assertInstanceOf(Payment::class, $payment);
 
         $this->entityManager->clear();
@@ -458,6 +477,86 @@ class PaymentControllerTest extends WebTestCase
 
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
         $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testCreatesIdempotencyKey(): void
+    {
+        $key = 'order-123';
+        $response = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertPaymentsCount(1);
+
+        $idempotencyKeyDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $data['id']]);
+        $this->assertSame($key, $idempotencyKeyDb->getIdempotencyKey());
+        $this->assertSame($data['id'], (string) $idempotencyKeyDb->getPayment()->getId());
+
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testDifferentIdempotencyKeysAndSamePayload(): void
+    {
+        $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'order-123');
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+
+        $responseSecond = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'order-321');
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertNotSame($dataFirst['id'], $dataSecond['id']);
+
+        $this->assertPaymentsCount(2);
+        $this->assertIdempotencyKeysCount(2);
+    }
+
+    public function testDifferentCaseIdempotencyKeys(): void
+    {
+        $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'ABC');
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'abc');
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertPaymentsCount(2);
+        $this->assertIdempotencyKeysCount(2);
+    }
+
+    public function testIdempotencyKeyIsNotConsumedAfterValidationError(): void
+    {
+        $key = 'K';
+
+        $this->postJson(['amount' => 0, 'currency' => Currency::UAH->value], $key);
+
+        $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testIdempotencyKeyIsNotConsumedAfterInvalidJson(): void
+    {
+        $key = 'K';
+
+        $this->postJson('{"amount": 1250,', $key);
+
+        $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
     }
 }

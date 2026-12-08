@@ -36,7 +36,7 @@ class PaymentController extends AbstractController
         #[MapRequestPayload(acceptFormat: 'json')] PaymentDto $paymentDto,
         PaymentService $service,
     ): JsonResponse {
-        $payment = $service->create($paymentDto->amount, $paymentDto->currency);
+        $payment = $service->create($idempotencyKey, $paymentDto->amount, $paymentDto->currency);
 
         return $this->json($this->serializePayment($payment), Response::HTTP_CREATED, [
             'Location' => '/payments/'.$payment->getId(),

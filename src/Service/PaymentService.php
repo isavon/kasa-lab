@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Entity\IdempotencyKey;
 use App\Entity\Payment;
 use App\Enum\Currency;
 use App\Exception\PaymentNotFoundException;
+use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -14,14 +16,19 @@ class PaymentService
 {
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
+        private readonly RequestFingerprint $requestFingerprint,
     ) {
     }
 
-    public function create(int $amount, Currency $currency): Payment
+    public function create(IdempotencyKeyValue $idempotencyKeyValue, int $amount, Currency $currency): Payment
     {
         $payment = new Payment($amount, $currency);
 
+        $hash = $this->requestFingerprint->hash($amount, $currency);
+        $idempotencyKey = new IdempotencyKey($idempotencyKeyValue, $hash, $payment);
+
         $this->entityManager->persist($payment);
+        $this->entityManager->persist($idempotencyKey);
         $this->entityManager->flush();
 
         return $payment;
