@@ -13,6 +13,7 @@ use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\Response;
@@ -619,6 +620,98 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
         $this->assertSame($dataFirst['id'], $dataSecond['id']);
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    #[TestWith([1251, Currency::UAH], 'amount')]
+    #[TestWith([1250, Currency::USD], 'currency')]
+    public function testHttpConflictOnPayloadMismatch(int $amount, Currency $currency): void
+    {
+        $key = 'K';
+
+        $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+        $dataPost = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $response = $this->postJson(['amount' => $amount, 'currency' => $currency->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('Idempotency-Key', $data['detail']);
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+
+        $this->client->request('GET', $responseFirst->headers->get('Location'));
+        $this->assertResponseStatusCodeSame(Response::HTTP_OK);
+
+        $contentGet = $this->client->getResponse()->getContent();
+        $dataGet = json_decode($contentGet, true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertSame($dataGet['amount'], $dataPost['amount']);
+        $this->assertSame($dataGet['currency'], $dataPost['currency']);
+    }
+
+    public function testHttpConflictDoesNotLeakPaymentId(): void
+    {
+        $key = 'K';
+
+        $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $response = $this->postJson(['amount' => 1251, 'currency' => Currency::EUR->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($dataFirst['id'], $data['detail']);
+    }
+
+    public function testHttpRetrySucceedsAfterConflict(): void
+    {
+        $key = 'K';
+        $payload = ['amount' => 1250, 'currency' => Currency::UAH->value];
+
+        $responseFirst = $this->postJson($payload, $key);
+        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->postJson(['amount' => 1251, 'currency' => Currency::EUR->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $responseSecond = $this->postJson($payload, $key);
+        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $this->assertSame($dataFirst, $dataSecond);
+
+        $this->assertPaymentsCount(1);
+        $this->assertIdempotencyKeysCount(1);
+    }
+
+    public function testHttpValidationFailsForReusedKeyWithInvalidPayload(): void
+    {
+        $key = 'K';
+
+        $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $response = $this->postJson(['amount' => 0, 'currency' => Currency::UAH->value], $key);
+        $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->assertResponseHeaderSame('Content-Type', 'application/json');
+
+        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertStringContainsString('amount', $data['detail']);
 
         $this->assertPaymentsCount(1);
         $this->assertIdempotencyKeysCount(1);

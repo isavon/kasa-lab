@@ -8,12 +8,14 @@ use App\Entity\IdempotencyKey;
 use App\Entity\Payment;
 use App\Enum\Currency;
 use App\Enum\PaymentStatus;
+use App\Exception\IdempotencyKeyConflictException;
 use App\Exception\PaymentNotFoundException;
 use App\Service\PaymentService;
 use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Uid\Uuid;
 
@@ -322,6 +324,93 @@ class PaymentServiceTest extends KernelTestCase
         $this->assertSame($idempotencyKeyFirstDb->getRequestHash(), $idempotencyKeySecondDb->getRequestHash());
         $this->assertSame($idempotencyKeyFirstDb->getCreatedAt()->format(\DateTimeInterface::ATOM), $idempotencyKeySecondDb->getCreatedAt()->format(\DateTimeInterface::ATOM));
         $this->assertSame((string) $idempotencyKeyFirstDb->getPayment()->getId(), (string) $idempotencyKeySecondDb->getPayment()->getId());
+
+        $this->assertCount(1, $this->repository->findAll());
+        $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
+
+    #[TestWith([1251, Currency::UAH], 'amount')]
+    #[TestWith([1250, Currency::USD], 'currency')]
+    public function testConflictOnPayloadMismatch(int $amount, Currency $currency): void
+    {
+        $key = 'K';
+
+        $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), 1250, Currency::UAH);
+
+        try {
+            $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+            $this->fail('Expected IdempotencyKeyConflictException.');
+        } catch (IdempotencyKeyConflictException $e) {
+            $this->assertStringContainsString('Idempotency-Key', $e->getMessage());
+        }
+        $this->entityManager->clear();
+
+        $paymentFirstDb = $this->repository->find($paymentFirst->getId());
+        $this->assertPaymentMatches($paymentFirst, $paymentFirstDb);
+
+        $this->assertCount(1, $this->repository->findAll());
+        $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
+
+    public function testConflictDoesNotMutateKeyRecord(): void
+    {
+        $key = 'order-123';
+
+        $payment = $this->paymentService->create($this->getIdempotencyKeyValue($key), 1250, Currency::UAH);
+        $this->entityManager->clear();
+
+        try {
+            $this->paymentService->create($this->getIdempotencyKeyValue($key), 1251, Currency::EUR);
+            $this->fail('Expected IdempotencyKeyConflictException.');
+        } catch (IdempotencyKeyConflictException $e) {
+            $this->assertStringContainsString('Idempotency-Key', $e->getMessage());
+        }
+        $this->entityManager->clear();
+
+        $idempotencyKeyDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $payment]);
+        $this->assertSame('92b99ead3abee43b7fce204e3528badfabda043af778c213456db59d91bdf50f', $idempotencyKeyDb->getRequestHash());
+        $this->assertSame((string) $payment->getId(), (string) $idempotencyKeyDb->getPayment()->getId());
+    }
+
+    public function testRetrySucceedsAfterConflict(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        try {
+            $this->paymentService->create($this->getIdempotencyKeyValue($key), 1251, $currency);
+            $this->fail('Expected IdempotencyKeyConflictException.');
+        } catch (IdempotencyKeyConflictException $e) {
+            $this->assertStringContainsString('Idempotency-Key', $e->getMessage());
+        }
+        $this->entityManager->clear();
+
+        $paymentSecond = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->entityManager->clear();
+
+        $this->assertPaymentMatches($paymentFirst, $paymentSecond);
+
+        $this->assertCount(1, $this->repository->findAll());
+        $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
+
+    public function testValidationRunsBeforeConflictCheck(): void
+    {
+        $key = 'K';
+        $currency = Currency::UAH;
+
+        $this->paymentService->create($this->getIdempotencyKeyValue($key), 1250, $currency);
+
+        try {
+            $this->paymentService->create($this->getIdempotencyKeyValue($key), 0, $currency);
+            $this->fail('Expected InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+        }
+        $this->entityManager->clear();
 
         $this->assertCount(1, $this->repository->findAll());
         $this->assertCount(1, $this->idempotencyKeyRepository->findAll());

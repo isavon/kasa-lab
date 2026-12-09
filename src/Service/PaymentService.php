@@ -7,6 +7,7 @@ namespace App\Service;
 use App\Entity\IdempotencyKey;
 use App\Entity\Payment;
 use App\Enum\Currency;
+use App\Exception\IdempotencyKeyConflictException;
 use App\Exception\PaymentNotFoundException;
 use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
@@ -27,8 +28,12 @@ class PaymentService
         $hash = $this->requestFingerprint->hash($amount, $currency);
 
         $existingKey = $this->entityManager->getRepository(IdempotencyKey::class)->findOneBy(['idempotencyKey' => $idempotencyKeyValue->getValue()]);
-        if (null !== $existingKey && $existingKey->getRequestHash() === $hash) {
-            return $existingKey->getPayment();
+        if (null !== $existingKey) {
+            if ($existingKey->getRequestHash() === $hash) {
+                return $existingKey->getPayment();
+            }
+
+            throw new IdempotencyKeyConflictException('The Idempotency-Key has already been used with a different request payload.');
         }
 
         $idempotencyKey = new IdempotencyKey($idempotencyKeyValue, $hash, $payment);
