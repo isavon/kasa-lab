@@ -11,9 +11,12 @@ use App\Enum\PaymentStatus;
 use App\Exception\IdempotencyKeyConflictException;
 use App\Exception\PaymentNotFoundException;
 use App\Service\PaymentService;
+use App\Service\RequestFingerprint;
 use App\ValueObject\IdempotencyKeyValue;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
+use Doctrine\ORM\Event\PreFlushEventArgs;
+use Doctrine\ORM\Events;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -414,5 +417,115 @@ class PaymentServiceTest extends KernelTestCase
 
         $this->assertCount(1, $this->repository->findAll());
         $this->assertCount(1, $this->idempotencyKeyRepository->findAll());
+    }
+
+    private function registerConcurrentRowListener(IdempotencyKeyValue $key, int $amount, Currency $currency): string
+    {
+        $paymentId = Uuid::v7()->toString();
+
+        $listener = new class($paymentId, $key, $amount, $currency, $this->entityManager) {
+            private bool $fired = false;
+
+            public function __construct(
+                private readonly string $paymentId,
+                private readonly IdempotencyKeyValue $key,
+                private readonly int $amount,
+                private readonly Currency $currency,
+                private readonly EntityManagerInterface $em,
+            ) {
+            }
+
+            public function preFlush(PreFlushEventArgs $args)
+            {
+                if ($this->fired) {
+                    return;
+                }
+
+                $this->fired = true;
+                $this->em->getEventManager()->removeEventListener(Events::preFlush, $this);
+
+                $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+                $this->em->getConnection()->insert('payment', [
+                    'id' => $this->paymentId,
+                    'amount' => $this->amount,
+                    'currency' => $this->currency->value,
+                    'status' => PaymentStatus::PENDING->value,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+
+                $hash = new RequestFingerprint()->hash($this->amount, $this->currency);
+                $this->em->getConnection()->insert('idempotency_key', [
+                    'id' => Uuid::v7()->toString(),
+                    'idempotency_key' => $this->key->getValue(),
+                    'request_hash' => $hash,
+                    'created_at' => $now,
+                    'payment_id' => $this->paymentId,
+                ]);
+            }
+        };
+
+        $this->entityManager->getEventManager()->addEventListener(Events::preFlush, $listener);
+
+        return $paymentId;
+    }
+
+    public function testRaceSamePayloadReturnsCompetitorPayment(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $concurrentId = $this->registerConcurrentRowListener($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $payment = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+
+        $this->assertSame($concurrentId, (string) $payment->getId());
+
+        $this->entityManager->clear();
+        $this->assertCount(1, $this->entityManager->getRepository(Payment::class)->findAll());
+        $this->assertCount(1, $this->entityManager->getRepository(IdempotencyKey::class)->findAll());
+    }
+
+    public function testRaceDifferentPayloadThrowsConflict(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $concurrentId = $this->registerConcurrentRowListener($this->getIdempotencyKeyValue($key), $amount, $currency);
+
+        try {
+            $this->paymentService->create($this->getIdempotencyKeyValue($key), 1251, $currency);
+            $this->fail('Expected IdempotencyKeyConflictException.');
+        } catch (IdempotencyKeyConflictException $e) {
+            $this->assertStringContainsString('Idempotency-Key', $e->getMessage());
+        }
+        $this->entityManager->clear();
+
+        $paymentRepository = $this->entityManager->getRepository(Payment::class);
+
+        $payment = $paymentRepository->find($concurrentId);
+        $this->assertInstanceOf(Payment::class, $payment);
+        $this->assertSame($amount, $payment->getAmount());
+
+        $this->assertCount(1, $paymentRepository->findAll());
+        $this->assertCount(1, $this->entityManager->getRepository(IdempotencyKey::class)->findAll());
+    }
+
+    public function testServiceWorksAfterRaceCondition(): void
+    {
+        $key = 'K';
+        $amount = 1250;
+        $currency = Currency::UAH;
+
+        $concurrentId = $this->registerConcurrentRowListener($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $payment = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
+        $this->paymentService->create($this->getIdempotencyKeyValue('K2'), 3600, Currency::USD);
+
+        $this->assertSame($concurrentId, (string) $payment->getId());
+
+        $this->entityManager->clear();
+        $this->assertCount(2, $this->entityManager->getRepository(Payment::class)->findAll());
+        $this->assertCount(2, $this->entityManager->getRepository(IdempotencyKey::class)->findAll());
     }
 }
