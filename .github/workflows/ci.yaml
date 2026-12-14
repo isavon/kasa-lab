@@ -9,8 +9,6 @@ jobs:
     name: Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      POSTGRES_VERSION: "999"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
