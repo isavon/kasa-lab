@@ -1,0 +1,19 @@
+---
+name: CI
+
+on:
+  pull_request: ~
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Start services
+        run: make up
+      - name: Show logs
+        if: failure()
+        run: docker compose logs
