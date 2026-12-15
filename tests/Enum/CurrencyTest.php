@@ -7,6 +7,7 @@ namespace App\Tests\Enum;
 use App\Enum\Currency;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use App\Entity\Payment;
 
 class CurrencyTest extends TestCase
 {
