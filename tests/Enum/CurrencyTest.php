@@ -12,11 +12,11 @@ class CurrencyTest extends TestCase
 {
     public static function maxAmounts(): array
     {
-        return [
+        return array(
             'uah' => [9999999999, Currency::UAH],
             'usd' => [999999999, Currency::USD],
             'eur' => [99999999, Currency::EUR],
-        ];
+        );
     }
 
     #[DataProvider('maxAmounts')]
