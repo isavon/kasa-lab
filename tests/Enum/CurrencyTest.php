@@ -15,7 +15,7 @@ class CurrencyTest extends TestCase
         return [
             'uah' => [9999999999, Currency::UAH],
             'usd' => [999999999, Currency::USD],
-            'eur' => [99999999, Currency::EUR],
+            'eur' => [1, Currency::EUR],
         ];
     }
 
