@@ -96,7 +96,9 @@
         "symfony/twig-bundle": ">=8.0",
         "symfony/type-info": ">=8.0",
         "symfony/var-dumper": ">=8.0",
-        "symfony/var-exporter": ">=8.0"
+        "symfony/var-exporter": ">=8.0",
+        "symfony/doctrine-bridge": ">=8.0",
+        "symfony/http-kernel": ">=8.0"
     },
     "extra": {
         "symfony": {
