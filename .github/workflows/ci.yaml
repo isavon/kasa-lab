@@ -25,6 +25,8 @@ jobs:
         run: make up
       - name: Run PHP CS Fixer
         run: make cs-check
+      - name: Run PHPStan
+        run: make phpstan
       - name: Prepare test database
         run: make test-db-prepare
       - name: Run tests
