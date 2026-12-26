@@ -83,7 +83,7 @@ cs-check: ## Check code style without modifying files
 cs-fix: ## Automatically fix code style violations
 	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix
 
-phpstan: ## Run PHPStan static analysis
+phpstan: cc ## Run PHPStan static analysis
 	$(DOCKER_EXEC) vendor/bin/phpstan analyse --memory-limit=512M $(ARGS)
 
 ##@ Testing

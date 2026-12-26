@@ -34,10 +34,8 @@ class PaymentServiceTest extends KernelTestCase
 
     protected function setUp(): void
     {
-        $kernel = self::bootKernel();
-        $this->entityManager = $kernel->getContainer()
-            ->get('doctrine')
-            ->getManager();
+        self::bootKernel();
+        $this->entityManager = static::getContainer()->get(EntityManagerInterface::class);
         $this->repository = $this->entityManager->getRepository(Payment::class);
         $this->paymentService = static::getContainer()->get(PaymentService::class);
         $this->idempotencyKeyRepository = $this->entityManager->getRepository(IdempotencyKey::class);
