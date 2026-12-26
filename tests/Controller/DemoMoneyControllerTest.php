@@ -9,6 +9,9 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 class DemoMoneyControllerTest extends WebTestCase
 {
+    /**
+     * @return array<string, array{int, string, string}>
+     */
     public static function amounts(): array
     {
         return [
@@ -30,6 +33,7 @@ class DemoMoneyControllerTest extends WebTestCase
 
         $content = $client->getResponse()->getContent();
 
+        $this->assertIsString($content);
         $this->assertJson($content);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -39,6 +43,9 @@ class DemoMoneyControllerTest extends WebTestCase
         $this->assertSame($formatted, $data['formatted']);
     }
 
+    /**
+     * @return array<string, array{string, string}>
+     */
     public static function urls(): array
     {
         return [
@@ -58,6 +65,7 @@ class DemoMoneyControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(400);
 
         $content = $client->getResponse()->getContent();
+        $this->assertIsString($content);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);

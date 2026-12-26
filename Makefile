@@ -75,13 +75,16 @@ db-validate: ## Validate Doctrine mapping and database schema sync
 	$(CONSOLE) doctrine:schema:validate
 
 ##@ Static Analysis
-.PHONY: cs-check cs-fix
+.PHONY: cs-check cs-fix phpstan
 
 cs-check: ## Check code style without modifying files
 	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix --dry-run --diff
 
 cs-fix: ## Automatically fix code style violations
 	$(DOCKER_EXEC) vendor/bin/php-cs-fixer fix
+
+phpstan: cc ## Run PHPStan static analysis
+	$(DOCKER_EXEC) vendor/bin/phpstan analyse --memory-limit=512M $(ARGS)
 
 ##@ Testing
 .PHONY: test-db-prepare test

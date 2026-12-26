@@ -12,6 +12,9 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 class IdempotencyKeyValueResolver implements ValueResolverInterface
 {
+    /**
+     * @return iterable<IdempotencyKeyValue>
+     */
     public function resolve(Request $request, ArgumentMetadata $argument): iterable
     {
         if (IdempotencyKeyValue::class !== $argument->getType()) {

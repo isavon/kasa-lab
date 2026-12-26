@@ -10,6 +10,9 @@ use PHPUnit\Framework\TestCase;
 
 class CurrencyTest extends TestCase
 {
+    /**
+     * @return array<string, array{int, Currency}>
+     */
     public static function maxAmounts(): array
     {
         return [

@@ -20,10 +20,8 @@ class IdempotencyKeySchemaTest extends KernelTestCase
 
     protected function setUp(): void
     {
-        $kernel = self::bootKernel();
-        $this->entityManager = $kernel->getContainer()
-            ->get('doctrine')
-            ->getManager();
+        self::bootKernel();
+        $this->entityManager = static::getContainer()->get(EntityManagerInterface::class);
     }
 
     public function testDuplicateKeyIsRejected(): void
