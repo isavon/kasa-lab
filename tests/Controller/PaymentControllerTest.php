@@ -27,8 +27,14 @@ class PaymentControllerTest extends WebTestCase
 
     private PaymentService $paymentService;
 
+    /**
+     * @var EntityRepository<Payment>
+     */
     private EntityRepository $paymentRepository;
 
+    /**
+     * @var EntityRepository<IdempotencyKey>
+     */
     private EntityRepository $idempotencyKeyRepository;
 
     protected function setUp(): void
@@ -42,6 +48,11 @@ class PaymentControllerTest extends WebTestCase
         $this->idempotencyKeyRepository = $this->entityManager->getRepository(IdempotencyKey::class);
     }
 
+    /**
+     * @param array<string|mixed>|string $body
+     *
+     * @throws \JsonException
+     */
     private function postJson(array|string $body, ?string $idempotencyKey = null, bool $withoutKey = false): Response
     {
         if (is_array($body)) {
@@ -81,7 +92,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -94,6 +105,17 @@ class PaymentControllerTest extends WebTestCase
         return new IdempotencyKeyValue(Uuid::v7()->toString());
     }
 
+    private function responseContent(Response $response): string
+    {
+        $content = $response->getContent();
+        $this->assertIsString($content);
+
+        return $content;
+    }
+
+    /**
+     * @return array<string, array{int, Currency}>
+     */
     public static function amounts(): array
     {
         $data = [];
@@ -119,7 +141,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -135,6 +157,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertPaymentsCount(1);
 
         $payment = $this->paymentRepository->find($data['id']);
+        $this->assertInstanceOf(Payment::class, $payment);
         $this->assertSame($data['id'], (string) $payment->getId());
         $this->assertSame($amount, $payment->getAmount());
         $this->assertSame($data['amount'], $payment->getAmount());
@@ -145,6 +168,9 @@ class PaymentControllerTest extends WebTestCase
         $this->assertSame($data['createdAt'], $payment->getCreatedAt()->format(\DateTimeInterface::ATOM));
     }
 
+    /**
+     * @return array<string, array{array<string|mixed>|string, string}>
+     */
     public static function invalidAmounts(): array
     {
         return [
@@ -218,6 +244,11 @@ class PaymentControllerTest extends WebTestCase
         ];
     }
 
+    /**
+     * @param array<string|mixed>|string $payload
+     *
+     * @throws \JsonException
+     */
     #[DataProvider('invalidAmounts')]
     public function testValidationErrors(array|string $payload, string $expectedFieldName): void
     {
@@ -226,7 +257,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -237,6 +268,9 @@ class PaymentControllerTest extends WebTestCase
         $this->assertIdempotencyKeysCount(0);
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function badRequestProvider(): array
     {
         return [
@@ -253,7 +287,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -270,7 +304,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -305,16 +339,13 @@ class PaymentControllerTest extends WebTestCase
     public function testGetPaymentSuccessfully(int $amount, Currency $currency): void
     {
         $payment = $this->paymentService->create($this->getIdempotencyKeyValue(), $amount, $currency);
-        $this->assertInstanceOf(Payment::class, $payment);
-
         $this->entityManager->clear();
 
         $getPayment = $this->getPayment((string) $payment->getId());
 
         $this->assertResponseStatusCodeSame(Response::HTTP_OK);
 
-        $content = $getPayment->getContent();
-
+        $content = $this->responseContent($getPayment);
         $this->assertJson($content);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -341,16 +372,17 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHasHeader('Location');
 
-        $contentPost = $response->getContent();
+        $contentPost = $this->responseContent($response);
         $this->assertJson($contentPost);
 
         $dataPost = json_decode($contentPost, true, 512, JSON_THROW_ON_ERROR);
 
-        $this->client->request('GET', $response->headers->get('Location'));
+        $location = $response->headers->get('Location');
+        $this->assertNotNull($location);
+        $this->client->request('GET', $location);
         $this->assertResponseStatusCodeSame(Response::HTTP_OK);
 
-        $contentGet = $this->client->getResponse()->getContent();
-
+        $contentGet = $this->responseContent($this->client->getResponse());
         $this->assertJson($contentGet);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -359,6 +391,9 @@ class PaymentControllerTest extends WebTestCase
         $this->assertSame($dataPost, $dataGet);
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function invalidUuidsProvider(): array
     {
         return [
@@ -378,7 +413,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -395,15 +430,13 @@ class PaymentControllerTest extends WebTestCase
     public function testGetPaymentWithUpperId(): void
     {
         $payment = $this->paymentService->create($this->getIdempotencyKeyValue(), 1250, Currency::USD);
-        $this->assertInstanceOf(Payment::class, $payment);
-
         $this->entityManager->clear();
 
         $response = $this->getPayment(strtoupper((string) $payment->getId()));
         $this->assertResponseStatusCodeSame(Response::HTTP_OK);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $content = $response->getContent();
+        $content = $this->responseContent($response);
         $this->assertJson($content);
 
         $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
@@ -420,6 +453,9 @@ class PaymentControllerTest extends WebTestCase
         $this->assertIdempotencyKeyError($response);
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function invalidIdempotencyKeyProvider(): array
     {
         return [
@@ -460,6 +496,9 @@ class PaymentControllerTest extends WebTestCase
         $this->assertIdempotencyKeyError($response);
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function validIdempotencyKeyProvider(): array
     {
         return [
@@ -491,10 +530,11 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $data = json_decode($this->responseContent($response), true, 512, JSON_THROW_ON_ERROR);
         $this->assertPaymentsCount(1);
 
         $idempotencyKeyDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $data['id']]);
+        $this->assertInstanceOf(IdempotencyKey::class, $idempotencyKeyDb);
         $this->assertSame($key, $idempotencyKeyDb->getIdempotencyKey());
         $this->assertSame($data['id'], (string) $idempotencyKeyDb->getPayment()->getId());
 
@@ -506,12 +546,12 @@ class PaymentControllerTest extends WebTestCase
         $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'order-123');
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
 
         $responseSecond = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], 'order-321');
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
-        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataSecond = json_decode($this->responseContent($responseSecond), true, 512, JSON_THROW_ON_ERROR);
 
         $this->assertNotSame($dataFirst['id'], $dataSecond['id']);
 
@@ -567,12 +607,12 @@ class PaymentControllerTest extends WebTestCase
         $key = 'abc';
 
         $responseFirst = $this->postJson(['amount' => $amount, 'currency' => $currency->value], $key);
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
         $responseSecond = $this->postJson(['amount' => $amount, 'currency' => $currency->value], $key);
-        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataSecond = json_decode($this->responseContent($responseSecond), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -588,12 +628,12 @@ class PaymentControllerTest extends WebTestCase
         $key = 'abc';
 
         $responseFirst = $this->postJson('{"amount":1250,"currency":"UAH"}', $key);
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
         $responseSecond = $this->postJson('{"currency":"UAH","amount":1250}', $key);
-        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataSecond = json_decode($this->responseContent($responseSecond), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -610,12 +650,12 @@ class PaymentControllerTest extends WebTestCase
         $key = 'abc';
 
         $responseFirst = $this->postJson(['amount' => $amount, 'currency' => $currency, 'foo' => 1], $key);
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
         $responseSecond = $this->postJson(['amount' => $amount, 'currency' => $currency, 'foo' => 2], $key);
-        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataSecond = json_decode($this->responseContent($responseSecond), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -632,7 +672,7 @@ class PaymentControllerTest extends WebTestCase
         $key = 'K';
 
         $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
-        $dataPost = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataPost = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -640,16 +680,18 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $data = json_decode($this->responseContent($response), true, 512, JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('Idempotency-Key', $data['detail']);
 
         $this->assertPaymentsCount(1);
         $this->assertIdempotencyKeysCount(1);
 
-        $this->client->request('GET', $responseFirst->headers->get('Location'));
+        $location = $responseFirst->headers->get('Location');
+        $this->assertNotNull($location);
+        $this->client->request('GET', $location);
         $this->assertResponseStatusCodeSame(Response::HTTP_OK);
 
-        $contentGet = $this->client->getResponse()->getContent();
+        $contentGet = $this->responseContent($this->client->getResponse());
         $dataGet = json_decode($contentGet, true, 512, JSON_THROW_ON_ERROR);
 
         $this->assertSame($dataGet['amount'], $dataPost['amount']);
@@ -661,7 +703,7 @@ class PaymentControllerTest extends WebTestCase
         $key = 'K';
 
         $responseFirst = $this->postJson(['amount' => 1250, 'currency' => Currency::UAH->value], $key);
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -669,7 +711,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $data = json_decode($this->responseContent($response), true, 512, JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString($dataFirst['id'], $data['detail']);
     }
 
@@ -679,7 +721,7 @@ class PaymentControllerTest extends WebTestCase
         $payload = ['amount' => 1250, 'currency' => Currency::UAH->value];
 
         $responseFirst = $this->postJson($payload, $key);
-        $dataFirst = json_decode($responseFirst->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataFirst = json_decode($this->responseContent($responseFirst), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -688,7 +730,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
         $responseSecond = $this->postJson($payload, $key);
-        $dataSecond = json_decode($responseSecond->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $dataSecond = json_decode($this->responseContent($responseSecond), true, 512, JSON_THROW_ON_ERROR);
         $this->assertResponseStatusCodeSame(Response::HTTP_CREATED);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
@@ -710,7 +752,7 @@ class PaymentControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->assertResponseHeaderSame('Content-Type', 'application/json');
 
-        $data = json_decode($response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        $data = json_decode($this->responseContent($response), true, 512, JSON_THROW_ON_ERROR);
         $this->assertStringContainsString('amount', $data['detail']);
 
         $this->assertPaymentsCount(1);

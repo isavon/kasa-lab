@@ -9,7 +9,7 @@ use App\Enum\Currency;
 use App\Enum\PaymentStatus;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Uid\Uuid;
+use Symfony\Component\Uid\UuidV7;
 
 class PaymentTest extends TestCase
 {
@@ -33,7 +33,7 @@ class PaymentTest extends TestCase
     public function testValidUuid(): void
     {
         $payment = new Payment(1250, Currency::UAH);
-        $this->assertInstanceOf(Uuid::class, $payment->getId());
+        $this->assertInstanceOf(UuidV7::class, $payment->getId());
     }
 
     public function testTimestampsAreSetAndEqualOnCreation(): void
@@ -62,6 +62,9 @@ class PaymentTest extends TestCase
         $this->assertSame('UTC', $updatedAtTz);
     }
 
+    /**
+     * @return array<string, array{int}>
+     */
     public static function amounts(): array
     {
         return [
@@ -84,6 +87,9 @@ class PaymentTest extends TestCase
         $this->assertSame(1, $payment->getAmount());
     }
 
+    /**
+     * @return list<array{Currency}>
+     */
     public static function maxAmounts(): array
     {
         return array_map(

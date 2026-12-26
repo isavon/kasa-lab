@@ -26,10 +26,16 @@ class PaymentServiceTest extends KernelTestCase
 {
     private EntityManagerInterface $entityManager;
 
+    /**
+     * @var EntityRepository<Payment>
+     */
     private EntityRepository $repository;
 
     private PaymentService $paymentService;
 
+    /**
+     * @var EntityRepository<IdempotencyKey>
+     */
     private EntityRepository $idempotencyKeyRepository;
 
     protected function setUp(): void
@@ -43,7 +49,6 @@ class PaymentServiceTest extends KernelTestCase
 
     private function assertPaymentMatches(Payment $expected, Payment $actual): void
     {
-        $this->assertInstanceOf(Payment::class, $expected);
         $this->assertNotSame($expected, $actual);
         $this->assertSame((string) $actual->getId(), (string) $expected->getId());
         $this->assertSame($actual->getAmount(), $expected->getAmount());
@@ -62,6 +67,25 @@ class PaymentServiceTest extends KernelTestCase
         return new IdempotencyKeyValue($key ?? Uuid::v7()->toString());
     }
 
+    private function findPayment(Uuid $id): Payment
+    {
+        $payment = $this->repository->find($id);
+        $this->assertInstanceOf(Payment::class, $payment);
+
+        return $payment;
+    }
+
+    private function findIdempotencyKey(Payment $payment): IdempotencyKey
+    {
+        $idempotencyKey = $this->idempotencyKeyRepository->findOneBy(['payment' => $payment]);
+        $this->assertInstanceOf(IdempotencyKey::class, $idempotencyKey);
+
+        return $idempotencyKey;
+    }
+
+    /**
+     * @return array<string, array{int, Currency}>
+     */
     public static function amounts(): array
     {
         $data = [];
@@ -79,14 +103,13 @@ class PaymentServiceTest extends KernelTestCase
     public function testCreatePayment(int $amount, Currency $currency): void
     {
         $payment = $this->paymentService->create($this->getIdempotencyKeyValue(), $amount, $currency);
-        $this->assertInstanceOf(Payment::class, $payment);
         $this->assertSame($amount, $payment->getAmount());
         $this->assertSame($currency, $payment->getCurrency());
         $this->assertSame(PaymentStatus::PENDING, $payment->getStatus());
 
         $this->entityManager->clear();
 
-        $paymentDb = $this->repository->find($payment->getId());
+        $paymentDb = $this->findPayment($payment->getId());
         $this->assertPaymentMatches($paymentDb, $payment);
 
         $this->assertCount(1, $this->repository->findAll());
@@ -102,6 +125,9 @@ class PaymentServiceTest extends KernelTestCase
         $this->assertCount(2, $this->repository->findAll());
     }
 
+    /**
+     * @return array<string, array{int, Currency, string}>
+     */
     public static function invalidArgumentsProvider(): array
     {
         return [
@@ -196,7 +222,7 @@ class PaymentServiceTest extends KernelTestCase
         $this->paymentService->get($payment->getId());
         $this->entityManager->clear();
 
-        $paymentByRepository = $this->repository->find($payment->getId());
+        $paymentByRepository = $this->findPayment($payment->getId());
         $this->assertSame($paymentByRepository->getUpdatedAt()->format(\DateTimeInterface::ATOM), $payment->getUpdatedAt()->format(\DateTimeInterface::ATOM));
         $this->assertCount($countRecords, $this->repository->findAll());
     }
@@ -205,15 +231,13 @@ class PaymentServiceTest extends KernelTestCase
     {
         $key = 'order-123';
         $payment = $this->paymentService->create($this->getIdempotencyKeyValue($key), 1250, Currency::UAH);
-        $this->assertInstanceOf(Payment::class, $payment);
-
         $this->entityManager->clear();
 
-        $paymentDb = $this->repository->find($payment->getId());
+        $paymentDb = $this->findPayment($payment->getId());
         $this->assertPaymentMatches($paymentDb, $payment);
         $this->assertCount(1, $this->repository->findAll());
 
-        $idempotencyKeyDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $payment]);
+        $idempotencyKeyDb = $this->findIdempotencyKey($payment);
         $this->assertSame($key, $idempotencyKeyDb->getIdempotencyKey());
         $this->assertSame('92b99ead3abee43b7fce204e3528badfabda043af778c213456db59d91bdf50f', $idempotencyKeyDb->getRequestHash());
         $this->assertSame((string) $payment->getId(), (string) $idempotencyKeyDb->getPayment()->getId());
@@ -228,8 +252,8 @@ class PaymentServiceTest extends KernelTestCase
 
         $this->entityManager->clear();
 
-        $paymentFirstDb = $this->repository->find($paymentFirst->getId());
-        $paymentSecondDb = $this->repository->find($paymentSecond->getId());
+        $paymentFirstDb = $this->findPayment($paymentFirst->getId());
+        $paymentSecondDb = $this->findPayment($paymentSecond->getId());
         $this->assertNotSame((string) $paymentFirstDb->getId(), (string) $paymentSecondDb->getId());
 
         $this->assertCount(2, $this->repository->findAll());
@@ -243,8 +267,8 @@ class PaymentServiceTest extends KernelTestCase
 
         $this->entityManager->clear();
 
-        $idempotencyKeyFirstDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentFirst]);
-        $idempotencyKeySecondDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentSecond]);
+        $idempotencyKeyFirstDb = $this->findIdempotencyKey($paymentFirst);
+        $idempotencyKeySecondDb = $this->findIdempotencyKey($paymentSecond);
         $this->assertNotSame($idempotencyKeyFirstDb->getRequestHash(), $idempotencyKeySecondDb->getRequestHash());
 
         $this->assertCount(2, $this->idempotencyKeyRepository->findAll());
@@ -312,13 +336,13 @@ class PaymentServiceTest extends KernelTestCase
         $paymentFirst = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
         $this->entityManager->clear();
 
-        $idempotencyKeyFirstDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentFirst]);
+        $idempotencyKeyFirstDb = $this->findIdempotencyKey($paymentFirst);
         $this->entityManager->clear();
 
         $paymentSecond = $this->paymentService->create($this->getIdempotencyKeyValue($key), $amount, $currency);
         $this->entityManager->clear();
 
-        $idempotencyKeySecondDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $paymentSecond]);
+        $idempotencyKeySecondDb = $this->findIdempotencyKey($paymentSecond);
         $this->entityManager->clear();
 
         $this->assertSame((string) $idempotencyKeyFirstDb->getId(), (string) $idempotencyKeySecondDb->getId());
@@ -346,7 +370,7 @@ class PaymentServiceTest extends KernelTestCase
         }
         $this->entityManager->clear();
 
-        $paymentFirstDb = $this->repository->find($paymentFirst->getId());
+        $paymentFirstDb = $this->findPayment($paymentFirst->getId());
         $this->assertPaymentMatches($paymentFirst, $paymentFirstDb);
 
         $this->assertCount(1, $this->repository->findAll());
@@ -368,7 +392,7 @@ class PaymentServiceTest extends KernelTestCase
         }
         $this->entityManager->clear();
 
-        $idempotencyKeyDb = $this->idempotencyKeyRepository->findOneBy(['payment' => $payment]);
+        $idempotencyKeyDb = $this->findIdempotencyKey($payment);
         $this->assertSame('92b99ead3abee43b7fce204e3528badfabda043af778c213456db59d91bdf50f', $idempotencyKeyDb->getRequestHash());
         $this->assertSame((string) $payment->getId(), (string) $idempotencyKeyDb->getPayment()->getId());
     }
@@ -433,7 +457,7 @@ class PaymentServiceTest extends KernelTestCase
             ) {
             }
 
-            public function preFlush(PreFlushEventArgs $args)
+            public function preFlush(PreFlushEventArgs $args): void
             {
                 if ($this->fired) {
                     return;

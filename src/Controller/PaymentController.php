@@ -21,6 +21,15 @@ use Symfony\Component\Uid\Uuid;
 
 class PaymentController extends AbstractController
 {
+    /**
+     * @return array{
+     *     id: Uuid,
+     *     amount: int,
+     *     currency: string,
+     *     status: string,
+     *     createdAt: string
+     * }
+     */
     private function serializePayment(Payment $payment): array
     {
         return [

@@ -11,6 +11,9 @@ use PHPUnit\Framework\TestCase;
 
 class MoneyFormatterTest extends TestCase
 {
+    /**
+     * @return list<array{int, Currency, string}>
+     */
     public static function amounts(): array
     {
         return [
@@ -36,13 +39,5 @@ class MoneyFormatterTest extends TestCase
         $formatter = new MoneyFormatter();
 
         $this->assertSame($expected, $formatter->format($amount, $currency));
-    }
-
-    public function testFormatRejectsNonIntegerAmount(): void
-    {
-        $this->expectException(\TypeError::class);
-
-        $formatter = new MoneyFormatter();
-        $formatter->format('-50.0051', Currency::UAH);
     }
 }

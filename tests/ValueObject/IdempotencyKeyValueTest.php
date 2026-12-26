@@ -11,6 +11,9 @@ use Symfony\Component\Uid\Uuid;
 
 class IdempotencyKeyValueTest extends TestCase
 {
+    /**
+     * @return array<string, array{string}>
+     */
     public static function validValuesProvider(): array
     {
         return [
@@ -29,6 +32,9 @@ class IdempotencyKeyValueTest extends TestCase
         $this->assertSame($value, $idempotencyKeyValue->getValue());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function invalidValuesProvider(): array
     {
         return [

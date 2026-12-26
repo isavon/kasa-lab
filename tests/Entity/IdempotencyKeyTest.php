@@ -10,7 +10,7 @@ use App\Enum\Currency;
 use App\ValueObject\IdempotencyKeyValue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Uid\Uuid;
+use Symfony\Component\Uid\UuidV7;
 
 class IdempotencyKeyTest extends TestCase
 {
@@ -33,7 +33,7 @@ class IdempotencyKeyTest extends TestCase
         $requestHash = hash('sha256', 'x');
 
         $idempotencyKey = new IdempotencyKey($key, $requestHash, $payment);
-        $this->assertInstanceOf(Uuid::class, $idempotencyKey->getId());
+        $this->assertInstanceOf(UuidV7::class, $idempotencyKey->getId());
     }
 
     public function testCreatedAtIsSet(): void
@@ -61,6 +61,9 @@ class IdempotencyKeyTest extends TestCase
         $this->assertSame('UTC', $idempotencyKey->getCreatedAt()->getTimezone()->getName());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function validHashProvider(): array
     {
         return [
@@ -80,6 +83,9 @@ class IdempotencyKeyTest extends TestCase
         $this->assertSame($requestHash, $idempotencyKey->getRequestHash());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
     public static function invalidHashProvider(): array
     {
         return [
