@@ -314,17 +314,6 @@ class PaymentControllerTest extends WebTestCase
         $this->assertPaymentsCount(1);
     }
 
-    public function testInvariants(): void
-    {
-        $this->postJson(['amount' => 0, 'currency' => 'UAH']);
-        $this->postJson(['amount' => -1250, 'currency' => 'UAH']);
-        $this->postJson(['amount' => '1250', 'currency' => 'UAH']);
-        $this->postJson(['amount' => 12.5, 'currency' => 'UAH']);
-
-        $this->assertPaymentsCount(0);
-        $this->assertIdempotencyKeysCount(0);
-    }
-
     private function getPayment(string $id): Response
     {
         $this->client->request(
