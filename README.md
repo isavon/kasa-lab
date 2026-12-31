@@ -1,60 +1,124 @@
-# Symfony Docker
+# kasa-lab: Pet FinTech API
 
-A [Docker](https://www.docker.com/)-based installer and runtime for the [Symfony](https://symfony.com) web framework,
-with [FrankenPHP](https://frankenphp.dev) and [Caddy](https://caddyserver.com/) inside!
+A small payment API built with Symfony as a portfolio project. It focuses on the things that matter when handling money: exact amounts, safe retries and tested behaviour. No real money is moved.
 
-Coding-agents ready: ships with a [Dev Container](https://containers.dev/) and a [one-page guide](docs/agents.md)
-to run [OpenCode](https://opencode.ai), [Claude Code](https://claude.ai/claude-code), or any AI coding assistant,
-against a local or a remote model, with an optional network sandbox.
+## Stack
 
-![CI](https://github.com/dunglas/symfony-docker/workflows/CI/badge.svg)
+PHP 8.5, Symfony 7.4 LTS, Doctrine ORM, PostgreSQL 16, FrankenPHP, Docker Compose, PHPUnit, PHPStan (level 8), PHP CS Fixer, GitHub Actions.
 
-## Getting Started
+The Docker setup is based on [dunglas/symfony-docker](https://github.com/dunglas/symfony-docker).
 
-1. If not already done, [install Docker Compose](https://docs.docker.com/compose/install/) (v2.10+)
-2. Run `docker compose build --pull --no-cache` to build fresh images
-3. Run `docker compose up --wait` to set up and start a fresh Symfony project
-4. Open `https://localhost` in your favorite web browser and [accept the auto-generated TLS certificate](https://stackoverflow.com/a/15076602/1352334)
-5. Run `docker compose down --remove-orphans` to stop the Docker containers.
+## Getting started
 
-## Features
+Requirements: Docker with Docker Compose, `make` and Bash (Linux, macOS or WSL). Ports 80 and 443 must be free.
 
-- Production, development and CI ready
-- Just 1 service by default
-- Super-readable configuration
-- Blazing-fast performance thanks to [the worker mode of FrankenPHP](https://frankenphp.dev/docs/worker/)
-- [Installation of extra Docker Compose services](docs/extra-services.md) with Symfony Flex
-- Automatic HTTPS (in dev and prod)
-- HTTP/3 and [Early Hints](https://symfony.com/blog/new-in-symfony-6-3-early-hints) support
-- Real-time messaging thanks to a built-in [Mercure hub](https://symfony.com/doc/current/mercure.html)
-- [Vulcain](https://vulcain.rocks) support
-- Native [XDebug](docs/xdebug.md) integration
-- [Hot Reloading](https://frankenphp.dev/docs/hot-reload/)
-- [Dev Container](https://containers.dev/) support
-- [AI coding agents](docs/agents.md) with an optional network sandbox
-- Rootless, slim production image
+```bash
+git clone https://github.com/isavon/kasa-lab.git
+cd kasa-lab
+make up
+curl -k https://localhost/health
+```
 
-**Enjoy!**
+The first start builds the image, installs dependencies and applies database migrations. The local TLS certificate is self-signed, hence `-k`.
 
-## Docs
+Stop the containers with `make down`.
 
-1. [Options available](docs/options.md)
-2. [Using Symfony Docker with an existing project](docs/existing-project.md)
-3. [Support for extra services](docs/extra-services.md)
-4. [Deploying in production](docs/production.md)
-5. [Debugging with Xdebug](docs/xdebug.md)
-6. [TLS Certificates](docs/tls.md)
-7. [Using MySQL instead of PostgreSQL](docs/mysql.md)
-8. [Using Alpine Linux instead of Debian](docs/alpine.md)
-9. [Using a Makefile](docs/makefile.md)
-10. [Updating the template](docs/updating.md)
-11. [Troubleshooting](docs/troubleshooting.md)
-12. [Using AI coding agents](docs/agents.md)
+## Development
 
-## License
+Run `make help` to see all commands.
 
-Symfony Docker is available under the MIT License.
+| Command | Purpose |
+|---|---|
+| `make test-db-prepare` | Recreate the test database (run before tests and after new migrations) |
+| `make test` | Run PHPUnit, e.g. `make test ARGS="--filter=PaymentTest"` |
+| `make phpstan` | Static analysis |
+| `make cs-check` / `make cs-fix` | Check or fix code style |
+| `make audit` | Check locked dependencies for security advisories |
+| `make db-migrate` / `make db-diff` / `make db-status` | Work with migrations |
+| `make db-validate` | Check that the mapping and the schema are in sync |
+| `make db-reset` | Drop and recreate the development database |
 
-## Credits
+CI runs code style, static analysis, tests and the dependency audit on every pull request.
 
-Created by [Kévin Dunglas](https://dunglas.dev), co-maintained by [Maxime Helias](https://twitter.com/maxhelias) and sponsored by [Les-Tilleuls.coop](https://les-tilleuls.coop).
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/payments` | Create a payment |
+| `GET` | `/payments/{id}` | Get a payment |
+| `GET` | `/health` | Health check |
+
+### Create a payment
+
+```bash
+curl -k -i https://localhost/payments \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-123' \
+  -d '{"amount": 1250, "currency": "UAH"}'
+```
+
+The response is `201 Created` with a `Location: /payments/{id}` header:
+
+```json
+{
+  "id": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b",
+  "amount": 1250,
+  "currency": "UAH",
+  "status": "pending",
+  "createdAt": "2026-12-31T12:00:00+00:00"
+}
+```
+
+- `amount` is a positive integer in minor units (`1250` is 12.50 UAH). Floats and numeric strings are rejected.
+- `currency` is `UAH`, `USD` or `EUR`.
+- The maximum amount in minor units is 9999999999 for UAH, 999999999 for USD and 99999999 for EUR.
+- A new payment is always `pending`. Processing is not implemented yet.
+
+### Get a payment
+
+```bash
+curl -k https://localhost/payments/{id}
+```
+
+Returns `200 OK` with the same body as above.
+
+### Errors
+
+Errors are returned as JSON with a `detail` field.
+
+| Status | When |
+|---|---|
+| `400` | Missing or invalid `Idempotency-Key`, malformed JSON or empty body |
+| `404` | Unknown or invalid payment id |
+| `422` | Validation failed, or the key was already used with a different payload |
+
+## Idempotency
+
+A client that does not receive a response can safely send the same request again.
+
+- `Idempotency-Key` is required for `POST /payments`: 1 to 255 visible ASCII characters, case-sensitive.
+- Same key and same payload: the original payment is returned with `201`, and nothing new is created.
+- Same key and different payload: `422`.
+- A request that fails validation does not consume the key.
+- Payloads are compared by a SHA-256 fingerprint of `amount` and `currency`, so field order and unknown fields do not matter.
+- The payment and the key are saved in one transaction. A unique index protects against concurrent requests with the same key: only one payment is created.
+
+## Design decisions
+
+- Money is stored as an integer (`BIGINT`), never as a float.
+- Invariants are enforced in the domain model, and positive amounts are also guaranteed by a database `CHECK` constraint.
+- Payment ids are UUID v7.
+
+## Current limitations
+
+- There is no authentication, so idempotency keys are unique globally.
+- Idempotency keys do not expire.
+- Concurrent requests are covered by a simulated race in tests, not by a real parallel load test.
+
+## Planned
+
+- Asynchronous processing of pending payments with Symfony Messenger and RabbitMQ, using a fake provider
+- Retries and failure handling
+- Transactional outbox
+- Kafka
+- Publishing the Docker image to GitHub Container Registry
