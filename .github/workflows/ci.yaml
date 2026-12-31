@@ -31,6 +31,8 @@ jobs:
         run: make test-db-prepare
       - name: Run tests
         run: make test
+      - name: Run Composer audit
+        run: make audit
       - name: Show logs
         if: failure()
         run: docker compose logs
