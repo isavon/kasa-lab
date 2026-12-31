@@ -86,6 +86,12 @@ cs-fix: ## Automatically fix code style violations
 phpstan: cc ## Run PHPStan static analysis
 	$(DOCKER_EXEC) vendor/bin/phpstan analyse --memory-limit=512M $(ARGS)
 
+##@ Dependencies
+.PHONY: audit
+
+audit: ## Check locked dependencies for security advisories
+	$(DOCKER_EXEC) composer audit --locked
+
 ##@ Testing
 .PHONY: test-db-prepare test
 
